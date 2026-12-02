@@ -593,38 +593,6 @@
     doImport(el.input.value);
   });
 
-  document.getElementById('btn-cloud').addEventListener('click', function () {
-    var tagInput = document.getElementById('tag-input');
-    var tag = (tagInput && tagInput.value || '').trim().toUpperCase();
-    if (!tag) {
-      el.msg.textContent = '先填玩家标签';
-      el.msg.className = 'msg';
-      return;
-    }
-    el.msg.textContent = '正在向云端查询 ' + tag + ' …';
-    el.msg.className = 'msg';
-    fetchAccount(tag).then(function (r) {
-      if (!r || !r.data) {
-        el.msg.textContent = '云端没有 ' + tag + ' 的数据';
-        el.msg.className = 'msg err';
-        return;
-      }
-      state.accounts[tag] = {
-        tag: tag,
-        name: '',
-        data: r.data,
-        importedAt: r.updated || Date.now(),
-        items: Array.isArray(r.items) ? r.items : collectWithData(r.data)
-      };
-      if (state.order.indexOf(tag) < 0) state.order.push(tag);
-      state.current = tag;
-      save();
-      render();
-      closeModal();
-      toast('已从云端取回 ' + tag, 3000);
-    });
-  });
-
   function showMsg(text) {
     el.msg.textContent = text;
     el.msg.className = 'msg';
@@ -937,6 +905,9 @@
     if (!force && Date.now() - lastSync < 60000) {
       return Promise.resolve({ ok: true, skipped: true, n: 0 });
     }
+    /* 先按玩家标签把当前数据存到云端，另一台设备就能按同一标签取回 */
+    var acct = state.accounts[state.current];
+    if (acct && acct.data) uploadAccount(acct);
     return currentSub().then(function (sub) {
       if (!sub) return { ok: false, msg: '这台设备还没有订阅' };
       lastSync = Date.now();
