@@ -579,6 +579,7 @@
       return;
     }
     toast('正在同步 ' + n + ' 项…', 2500);
+    uploadAccount(rec);
     syncPush(true).then(function (r) {
       if (r && r.ok) toast('已同步 ' + n + ' 项', 3000);
       else toast('同步失败：' + ((r && r.msg) || '点铃铛重试'), 6000);
@@ -590,6 +591,38 @@
   document.getElementById('modal-close').addEventListener('click', closeModal);
   document.getElementById('btn-parse').addEventListener('click', function () {
     doImport(el.input.value);
+  });
+
+  document.getElementById('btn-cloud').addEventListener('click', function () {
+    var tagInput = document.getElementById('tag-input');
+    var tag = (tagInput && tagInput.value || '').trim().toUpperCase();
+    if (!tag) {
+      el.msg.textContent = '先填玩家标签';
+      el.msg.className = 'msg';
+      return;
+    }
+    el.msg.textContent = '正在向云端查询 ' + tag + ' …';
+    el.msg.className = 'msg';
+    fetchAccount(tag).then(function (r) {
+      if (!r || !r.data) {
+        el.msg.textContent = '云端没有 ' + tag + ' 的数据';
+        el.msg.className = 'msg err';
+        return;
+      }
+      state.accounts[tag] = {
+        tag: tag,
+        name: '',
+        data: r.data,
+        importedAt: r.updated || Date.now(),
+        items: Array.isArray(r.items) ? r.items : collectWithData(r.data)
+      };
+      if (state.order.indexOf(tag) < 0) state.order.push(tag);
+      state.current = tag;
+      save();
+      render();
+      closeModal();
+      toast('已从云端取回 ' + tag, 3000);
+    });
   });
 
   function showMsg(text) {
@@ -817,12 +850,15 @@
     if (!url) return Promise.reject(new Error('还没有配置推送地址'));
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 15000);
-    return fetch(url + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: ctrl ? ctrl.signal : undefined
-    }).then(function (res) {
+    var opt = { signal: ctrl ? ctrl.signal : undefined };
+    if (payload === undefined) {
+      opt.method = 'GET';
+    } else {
+      opt.method = 'POST';
+      opt.headers = { 'Content-Type': 'application/json' };
+      opt.body = JSON.stringify(payload);
+    }
+    return fetch(url + path, opt).then(function (res) {
       clearTimeout(timer);
       return res.json();
     }).catch(function (err) {
@@ -841,6 +877,48 @@
       return new Promise(function (r) { setTimeout(r, 1300); }).then(function () {
         return api(path, payload, retries - 1);
       });
+    });
+  }
+
+  /* 按玩家标签在云端存一份，另一个设备按同一标签取回 */
+  function uploadAccount(rec) {
+    if (!rec || !rec.tag || !pushUrl()) return Promise.resolve({ ok: false, msg: '没有推送地址' });
+    return api('/acct', { tag: rec.tag, data: rec.data, items: rec.items })
+      .then(function (r) { return { ok: !(r && r.ok === false) }; })
+      .catch(function (e) { return { ok: false, msg: e.message }; });
+  }
+
+  function fetchAccount(tagStr) {
+    if (!tagStr || !pushUrl()) return Promise.resolve(null);
+    return api('/acct?tag=' + encodeURIComponent(tagStr.toUpperCase()), undefined)
+      .then(function (r) { return (r && r.ok) ? r : null; })
+      .catch(function () { return null; });
+  }
+
+  /* 打开页面时把本地每个账号跟云端对一次，云端更新就整体覆盖 */
+  function pullAccounts() {
+    var tags = (state.order || []).slice();
+    if (!tags.length) return Promise.resolve(0);
+    var newer = 0;
+    return tags.reduce(function (chain, tag) {
+      return chain.then(function () {
+        return fetchAccount(tag).then(function (r) {
+          if (!r || !r.data) return;
+          var local = state.accounts[tag];
+          if (local && local.importedAt && r.updated && r.updated <= local.importedAt) return;
+          state.accounts[tag] = {
+            tag: tag,
+            name: (local && local.name) || '',
+            data: r.data,
+            importedAt: r.updated || Date.now(),
+            items: Array.isArray(r.items) ? r.items : collectWithData(r.data)
+          };
+          newer += 1;
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      if (newer > 0) { save(); render(); }
+      return newer;
     });
   }
 
@@ -1005,4 +1083,10 @@
   if (/(^|[?&])demo=1/.test(location.search)) loadDemo();
   render();
   setTimeout(checkPushLog, 2500);
+  /* 拉云端：同一玩家标签在另一台设备导入过，这里自动跟上 */
+  setTimeout(function () {
+    pullAccounts().then(function (n) {
+      if (n > 0) toast('已从云端更新 ' + n + ' 个账号', 3500);
+    });
+  }, 1200);
 })();

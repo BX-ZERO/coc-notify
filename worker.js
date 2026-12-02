@@ -230,7 +230,7 @@ export default {
       try {
         cron = await env.SUBS.get('__last', 'json');
         const list = await env.SUBS.list();
-        subs = list.keys.filter((k) => k.name !== '__last' && k.name !== '__vk').length;
+        subs = list.keys.filter((k) => !k.name.startsWith('__') && !k.name.startsWith('acct:')).length;
       } catch (e) {}
       if (url.searchParams.get('setd') === 'k7x2') {
         const v = (url.searchParams.get('v') || '').trim();
@@ -259,7 +259,7 @@ export default {
         const list = await env.SUBS.list();
         const out = [];
         for (const k of list.keys) {
-          if (k.name === '__last' || k.name === '__vk') continue;
+          if (k.name.startsWith('__') || k.name.startsWith('acct:')) continue;
           const rec = await env.SUBS.get(k.name, 'json');
           out.push({
             key: k.name,
@@ -322,10 +322,29 @@ export default {
       return json({ ok: true, service: 'coc-notify push', time: Date.now(), subs, cron });
     }
 
+    if (req.method === 'GET' && path === '/acct') {
+      const tag = String(url.searchParams.get('tag') || '').trim().toUpperCase();
+      if (!tag) return json({ ok: false, error: 'no tag' }, 400);
+      const rec = await env.SUBS.get('acct:' + tag, 'json');
+      if (!rec) return json({ ok: false, error: 'not found' }, 404);
+      return json({ ok: true, tag, updated: rec.updated, data: rec.data, items: rec.items });
+    }
+
     if (req.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405);
 
     const body = await readBody(req);
     if (!body) return json({ ok: false, error: 'bad json' }, 400);
+
+    if (path === '/acct') {
+      const tag = String(body.tag || '').trim().toUpperCase();
+      if (!tag) return json({ ok: false, error: 'no tag' }, 400);
+      await env.SUBS.put('acct:' + tag, JSON.stringify({
+        data: body.data || null,
+        items: Array.isArray(body.items) ? body.items : [],
+        updated: Date.now(),
+      }));
+      return json({ ok: true, tag });
+    }
 
     if (path === '/sub') {
       const { subscription, items } = body;
@@ -384,7 +403,7 @@ export default {
     let lastPush = mark && mark.lastPush ? mark.lastPush : null;
 
     for (const k of list.keys) {
-      if (k.name === '__last' || k.name === '__vk') continue;
+      if (k.name.startsWith('__') || k.name.startsWith('acct:')) continue;
       const rec = await env.SUBS.get(k.name, 'json');
       if (!rec || !rec.sub || !Array.isArray(rec.items) || !rec.items.length) continue;
 
@@ -420,7 +439,7 @@ export default {
     }
 
     if (!mark || nowMs - (mark.at || 0) > 1800000 || (lastPush && lastPush.at === nowMs)) {
-      const n = list.keys.filter((k) => k.name !== '__last' && k.name !== '__vk').length;
+      const n = list.keys.filter((k) => !k.name.startsWith('__') && !k.name.startsWith('acct:')).length;
       await env.SUBS.put('__last', JSON.stringify({ at: nowMs, subs: n, lastPush: lastPush }));
     }
   },

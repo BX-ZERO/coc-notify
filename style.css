@@ -634,3 +634,19 @@ button.ghost:hover { color: var(--text); background: var(--th); }
 }
 .helper-chip i { font-style: normal; }
 .helper-chip.helper-cooling { opacity: .68; }
+
+.tag-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 0 9px;
+  height: 32px;
+}
+.tag-input::placeholder { color: var(--muted); }
+.sheet-actions .tag-input { flex: 2; }
+.sheet-actions #btn-cloud { flex: 0 0 88px; }
