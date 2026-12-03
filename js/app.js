@@ -924,7 +924,11 @@
           render();
           return { pulled: true };
         }
-        return uploadAccount(acct);
+        return uploadAccount(acct).then(function (u) {
+          /* 上传成功就把本地时间对齐到这一刻，下次比较不会把自己当成云端的新数据 */
+          if (u && u.ok) { acct.importedAt = Date.now(); save(); }
+          return u;
+        });
       });
     }
     return pre.then(function (res) {
