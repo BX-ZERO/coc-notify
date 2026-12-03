@@ -184,7 +184,7 @@
       tag: tag,
       name: data.name || data.playerName || '',
       data: data,
-      importedAt: Math.floor(Date.now() / 1000)
+      importedAt: Date.now()
     };
     record.items = collectWithData(data);
 
@@ -873,7 +873,8 @@
         return fetchAccount(tag).then(function (r) {
           if (!r || !r.data) return;
           var local = state.accounts[tag];
-          if (local && local.importedAt && r.updated && r.updated <= local.importedAt) return;
+          var localAt = local && local.importedAt ? (local.importedAt < 1e12 ? local.importedAt * 1000 : local.importedAt) : 0;
+          if (r.updated && r.updated <= localAt) return;
           state.accounts[tag] = {
             tag: tag,
             name: (local && local.name) || '',
@@ -905,15 +906,39 @@
     if (!force && Date.now() - lastSync < 60000) {
       return Promise.resolve({ ok: true, skipped: true, n: 0 });
     }
-    /* 先按玩家标签把当前数据存到云端，另一台设备就能按同一标签取回 */
+    /* 先跟云端对一次：云端更新就用云端的，否则把本地的推上去 */
     var acct = state.accounts[state.current];
-    if (acct && acct.data) uploadAccount(acct);
-    return currentSub().then(function (sub) {
-      if (!sub) return { ok: false, msg: '这台设备还没有订阅' };
-      lastSync = Date.now();
-      var items = pushItems();
-      return api('/sub', { subscription: sub.toJSON(), items: items }).then(function (res) {
-        return { ok: !(res && res.ok === false), n: items.length };
+    var pre = Promise.resolve({ pulled: false });
+    if (acct && acct.data && acct.tag) {
+      var localAt = acct.importedAt ? (acct.importedAt < 1e12 ? acct.importedAt * 1000 : acct.importedAt) : 0;
+      pre = fetchAccount(acct.tag).then(function (r) {
+        if (r && r.data && r.updated && r.updated > localAt) {
+          state.accounts[acct.tag] = {
+            tag: acct.tag,
+            name: acct.name || '',
+            data: r.data,
+            importedAt: r.updated,
+            items: Array.isArray(r.items) ? r.items : collectWithData(r.data)
+          };
+          save();
+          render();
+          return { pulled: true };
+        }
+        return uploadAccount(acct);
+      });
+    }
+    return pre.then(function (res) {
+      return currentSub().then(function (sub) {
+        if (!sub) return { ok: false, msg: '这台设备还没有订阅' };
+        lastSync = Date.now();
+        var items = pushItems();
+        return api('/sub', { subscription: sub.toJSON(), items: items }).then(function (resp) {
+          return {
+            ok: !(resp && resp.ok === false),
+            n: items.length,
+            pulled: !!(res && res.pulled)
+          };
+        });
       });
     }).catch(function (e) {
       return { ok: false, msg: (e && e.message) || '同步失败' };
